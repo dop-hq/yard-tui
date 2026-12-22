@@ -1,0 +1,87 @@
+#head {
+    height: auto;
+    padding: 0 1;
+    background: $panel;
+}
+#where { height: auto; }
+#title { width: auto; margin-right: 2; color: $accent; }
+#stages { width: 1fr; }
+#next { color: $text-muted; }
+#jobs-line { display: none; color: $text-muted; }
+
+#views { height: 1fr; }
+ViewPane { padding: 0; }
+ViewPane > Vertical { height: 1fr; }
+ViewPane DataTable { height: 3fr; }
+ViewPane .below { height: 2fr; border-top: tall $panel-lighten-2; }
+ViewPane .detail { width: 1fr; padding: 0 1; }
+ViewPane .side { width: 44; padding: 0 1; border-left: solid $panel-lighten-2; }
+.detail-folded ViewPane .below { display: none; }
+.detail-markdown { display: none; }
+ViewPane .summary { height: auto; padding: 0 1; background: $panel; }
+ViewPane .status { height: 1; padding: 0 1; }
+ViewPane .filter { display: none; height: 3; }
+ViewPane .filter.open { display: block; }
+ViewPane .hints { height: 1; padding: 0 1; background: $panel; }
+
+JobsScreen .title { padding: 0 1; background: $panel; }
+JobsScreen Vertical { height: 1fr; }
+JobsScreen DataTable { height: 1fr; }
+JobsScreen RichLog { height: 2fr; border-top: tall $panel-lighten-2; }
+.detail-folded JobsScreen RichLog { display: none; }
+
+KeysScreen { align: center middle; }
+#keys {
+    width: 60;
+    max-height: 80%;
+    height: auto;
+    padding: 1 2;
+    border: thick $accent;
+    background: $surface;
+}
+
+ConfirmScreen { align: center middle; }
+#confirm {
+    width: 80%;
+    max-width: 100;
+    height: auto;
+    padding: 1 2;
+    border: thick $warning;
+    background: $surface;
+}
+#confirm-command { margin: 1 0; color: $warning; }
+#confirm-preview { height: auto; max-height: 24; margin: 1 0 0 0; }
+
+ShowScreen { align: center middle; }
+#show {
+    width: 90%;
+    height: 85%;
+    padding: 1 2;
+    border: thick $accent;
+    background: $surface;
+}
+#show-body { height: 1fr; margin: 1 0; }
+
+ChooseScreen { align: center top; background: $background 30%; }
+#choose {
+    width: auto;
+    min-width: 50;
+    max-width: 95%;
+    height: auto;
+    margin-top: 5;
+    padding: 0 2;
+    border: round $accent;
+    background: $surface;
+}
+#choose-options { width: auto; height: auto; max-height: 16; margin: 1 0; border: none; background: $surface; }
+#choose-with { width: auto; margin: 0 0 1 2; }
+
+OutlineScreen { align: center middle; }
+#outline { width: 96%; height: 94%; padding: 0 1; border: round $accent; background: $surface; }
+#outline-title { height: auto; margin-bottom: 1; }
+#outline-tree { height: 1fr; background: $surface; }
+#outline-raw { height: 1fr; display: none; background: $surface; }
+.raw #outline-raw { display: block; }
+.raw #outline-tree { display: none; }
+#outline-search { display: none; height: 3; }
+#outline-search.open { display: block; }

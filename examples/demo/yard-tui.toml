@@ -1,0 +1,56 @@
+# A made-up release pipeline. Run it with:  yard-tui --manifest examples/demo/yard-tui.toml
+
+[yard-tui]
+title = "demo · release pipeline"
+cwd = "."                 # relative to this file; every command runs here
+agent = ["claude"]        # the coding agent; the prompt is passed as its last argument
+
+[context]
+command = ["./demo.py", "status", "--json"]
+stages = "stages"         # a list of {name, state}; state is done | active | failed | todo
+next = "next"
+
+[[views]]
+key = "1"
+title = "Tasks"
+source = { command = ["./demo.py", "tasks", "--json"], rows = "tasks" }
+columns = ["id", "status", "owner", { field = "minutes", label = "min" }, "title"]
+detail = { command = ["./demo.py", "show", "{id}"], format = "markdown" }
+
+[[views.actions]]
+key = "b"
+label = "Build"
+run = ["./demo.py", "build", "{id}"]
+confirm = "yes"
+
+[[views.actions]]
+key = "v"
+label = "Show the task"
+run = ["./demo.py", "show", "{id}"]
+show = "markdown"
+
+[[views.actions]]
+key = "d"
+label = "Deploy"
+run = ["./demo.py", "build", "{id}"]
+preview = ["./demo.py", "plan", "{id}"]   # its output stands in the confirm dialog; a non-zero exit refuses
+
+[[views.actions]]
+key = "c"
+label = "Ask the agent"
+chat = "Look at task {id} ({title}) and tell me what blocks it."
+
+[[views]]
+key = "2"
+title = "Runs"
+# One JSON file per run. With alive = "pid", files whose process is gone are hidden.
+source = { glob = "runs/*.json" }
+columns = ["run", "kind", "task", "state", "slot", "progress"]
+id = "run"
+sort = "-run"
+
+[[views.actions]]
+key = "x"
+label = "Cancel run"
+run = ["echo", "would cancel run {run}"]
+confirm = "typed"         # type the run's id to confirm

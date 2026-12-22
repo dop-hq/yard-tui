@@ -78,6 +78,7 @@ async def test_a_chat_action_hands_the_agent_the_filled_prompt(demo, monkeypatch
     started = []
     monkeypatch.delenv("TMUX", raising=False)
     monkeypatch.setattr("yard_tui.agent.run_in_terminal", lambda argv, cwd: started.append(argv) or 0)
+    monkeypatch.setattr("yard_tui.agent.available", lambda command, cwd: True)  # no agent needs to be installed
     app = YardTuiApp(demo)
     async with app.run_test(size=(140, 40)) as pilot:
         tasks = app.query_one("#view-1", ViewPane)

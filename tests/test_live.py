@@ -1,5 +1,6 @@
 """Live views: a stream source, the lines above the table, times that count on, row colours, the option picker."""
 
+import asyncio
 import json
 import os
 import sys
@@ -82,7 +83,7 @@ async def test_a_stream_updates_the_table_and_the_lines_above_and_ends_with_yard
             os.kill(pid, 0)
         except ProcessLookupError:
             return
-        time.sleep(0.02)
+        await asyncio.sleep(0.02)  # the event loop reaps the ended process
     raise AssertionError("the stream outlived yard-tui")
 
 

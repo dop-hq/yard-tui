@@ -13,6 +13,7 @@ import json
 import time
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
 from rich.text import Text
 from textual import on, work
@@ -32,7 +33,7 @@ from .filter import parse_query, row_matches
 from .manifest import Action, Column, Manifest, View
 from .outline import OutlineScreen
 from .panels import TONES, DETAIL_TIMEOUT, DetailPanel
-from .prefs import keep_side, side_open
+from .prefs import keep_side, keep_switch, side_open, switched_to
 from .reading import ReadingMarkdown, parts
 from .runner import Job, Jobs
 from .sources import SourceError, kill, load_document, pick_rows, run_json, stream_json
@@ -439,6 +440,7 @@ class ViewPane(TabPane):
         super().__init__(Content(f"{view.key} {view.title}"), id=f"view-{view.key}")
         self.view = view
         self.source_rows: list[dict] = []
+        self.source_summary: list[object] = []  # its lines; one that is a table may name the switch's field
         self.shown_rows: list[dict] = []  # the filter's pick of source_rows, in the table's order
         self.on_also = False  # whether the detail shows its other view
         self.detail_of: object = None  # id of the row the detail was last opened on
@@ -547,9 +549,8 @@ class ViewPane(TabPane):
     def take(self, data: object, rows: list[dict], force_detail: bool = False) -> None:
         if self.view.summary:
             said = lookup(data, self.view.summary) if isinstance(data, dict) else None
-            lines = said if isinstance(said, list) else [said] if said else []
-            for summary in self.query(".summary").results(Static):
-                summary.update(Text("\n".join(str(line) for line in lines)))
+            self.source_summary = said if isinstance(said, list) else [said] if said else []
+            self.show_summary()
         if self.view.sort:
             field, reverse = self.view.sort.removeprefix("-"), self.view.sort.startswith("-")
             rows.sort(key=lambda r: sort_key(lookup(r, field)), reverse=reverse)
@@ -557,9 +558,18 @@ class ViewPane(TabPane):
         if self.table() is not None:
             self.show_rows(force_detail)
 
+    def show_summary(self) -> None:
+        lines = [cell(line.get("text")) if isinstance(line, dict) else str(line) for line in self.source_summary if self.app.switched_in(line)]
+        for summary in self.query(".summary").results(Static):
+            summary.update(Text("\n".join(lines)))
+
+    def switched(self) -> list[dict]:
+        """The rows the switch leaves; every row without one."""
+        return [row for row in self.source_rows if self.app.switched_in(row)]
+
     def matching(self, query: str) -> list[dict]:
         terms = parse_query(query, self.view.columns)
-        return [row for row in self.source_rows if row_matches(terms, lambda field, row=row: cell(lookup(row, field)))]
+        return [row for row in self.switched() if row_matches(terms, lambda field, row=row: cell(lookup(row, field)))]
 
     def kept(self) -> list[dict]:
         rows = self.matching(self.query_text)
@@ -633,10 +643,10 @@ class ViewPane(TabPane):
                     table.move_cursor(row=table.cursor_row, animate=False)  # scrolls only if the row left the view
 
             self.call_after_refresh(back_in_place)
-        if self.filtering:
-            status.update(Text(f"{len(rows)} of {len(self.source_rows)} rows · filter: {self.query_text}", style="dim"))
-        else:
-            status.update(Text(f"{len(rows)} rows", style="dim"))
+        kept_by = [self.app.switch_word] if len(self.switched()) < len(self.source_rows) else []
+        kept_by += [f"filter: {self.query_text}"] if self.filtering else []
+        count = f"{len(rows)} of {len(self.source_rows)} rows" if kept_by else f"{len(rows)} rows"
+        status.update(Text(" · ".join([count, *kept_by]), style="dim"))
         if not rows:
             for panel in self.panels():
                 panel.load(None)
@@ -743,6 +753,9 @@ class YardTuiCommands(Provider):
         found: list[tuple[str, str, object]] = []
         for view in app.manifest.views:
             found.append((f"Go to {view.title}", f"key {view.key}", partial(app.show_view, view.key)))
+        if switch := app.manifest.switch:
+            for value in ("", *switch.values):
+                found.append((f"{switch.label}: {value or switch.all}", f"key {switch.key}", partial(app.switch_to, value)))
         for action in app.manifest.actions:
             found.append((action.label, f"key {action.key}", partial(app.trigger, action, None)))
         pane = app.active_view()
@@ -787,11 +800,15 @@ class YardTuiApp(App):
         self.jobs = Jobs()
         self.jobs_line = ""
         self.jump: Jump | None = None
+        left_on = switched_to(manifest.path) if manifest.switch else ""
+        self.switch_value = left_on if manifest.switch and left_on in manifest.switch.values else ""  # "" shows all
 
     def compose(self) -> ComposeResult:
         with Vertical(id="head"):
             with Horizontal(id="where"):
                 yield Static(Text(self.manifest.title, style="bold"), id="title")
+                if self.manifest.switch:
+                    yield Static(self.switch_line(), id="switch")
                 if self.manifest.context:
                     yield Stepper("", id="stages")
             if self.manifest.context:
@@ -840,6 +857,38 @@ class YardTuiApp(App):
         if isinstance(self.screen, JobsScreen):
             self.screen.tick()
 
+    # -- the switch -------------------------------------------------------
+
+    @property
+    def switch_word(self) -> str:
+        switch = self.manifest.switch
+        return f"{switch.label}: {self.switch_value or switch.all}" if switch else ""
+
+    def switch_line(self) -> Text:
+        assert self.manifest.switch is not None
+        return Text.assemble((self.manifest.switch.key, "bold"), " ", self.switch_word)
+
+    def switched_in(self, item: object) -> bool:
+        """Whether the switch leaves a row or a summary line; one that does not have the field belongs to every value."""
+        switch = self.manifest.switch
+        if switch is None or not self.switch_value or not isinstance(item, dict):
+            return True
+        value = lookup(item, switch.field)
+        return value is None or value == "" or cell(value) == self.switch_value
+
+    def turn_switch(self) -> None:
+        assert self.manifest.switch is not None
+        round_ = ("", *self.manifest.switch.values)
+        self.switch_to(round_[(round_.index(self.switch_value) + 1) % len(round_)])
+
+    def switch_to(self, value: str) -> None:
+        self.switch_value = value
+        keep_switch(self.manifest.path, value)
+        self.query_one("#switch", Static).update(self.switch_line())
+        for pane in self.query(ViewPane):
+            pane.show_summary()
+            pane.show_rows()
+
     # -- views ------------------------------------------------------------
 
     def active_view(self) -> ViewPane | None:
@@ -882,6 +931,10 @@ class YardTuiApp(App):
             event.stop()
             self.show_view(key)
             return
+        if self.manifest.switch and key == self.manifest.switch.key:
+            event.stop()
+            self.turn_switch()
+            return
         if pane is not None:
             if key and pane.press_panel_key(key):
                 event.stop()
@@ -920,12 +973,12 @@ class YardTuiApp(App):
         self.push_screen(JobsScreen())
 
     def action_keys(self) -> None:
-        pane = self.active_view()
+        pane, switch = self.active_view(), self.manifest.switch
         sections = [
             ("Views", [(v.key, v.title) for v in self.manifest.views]),
             (f"On a row of {pane.view.title}" if pane else "On a row", action_pairs(pane.view) if pane else []),
             ("Panels", [(d.key, d.label) for d in pane.view.detail.keyed] if pane and pane.view.detail else []),
-            ("Anywhere", [(a.key, a.label) for a in self.manifest.actions]),
+            ("Anywhere", [*([(switch.key, f"{switch.label}: {' → '.join((switch.all, *switch.values))}")] if switch else []), *((a.key, a.label) for a in self.manifest.actions)]),
             (
                 "yard-tui",
                 [("↑ ↓", "move; the detail follows"), ("shift+↑ ↓", "scroll the detail"), ("space", "fold the detail away or back"), ("/", "filter the rows; Esc clears it"), (": ^p", "command palette"), ("j", "jobs (x stops one)"), ("r", "reload"), ("?", "these keys"), ("q", "quit")],
@@ -969,6 +1022,7 @@ class YardTuiApp(App):
             self.choose(action, row)
             return
         try:
+            cwd = self.folder_of(action, row)
             if action.kind == "run":
                 argv = fill_argv(action.run, row)
             else:
@@ -982,13 +1036,13 @@ class YardTuiApp(App):
                 self.notify(f"Not run: {action.label}", markup=False)
                 return
             if action.show == "outline":
-                self.show_outline(action, argv, row)
+                self.show_outline(action, argv, row, cwd)
             elif action.show:
-                self.show_output(action, argv)
+                self.show_output(action, argv, cwd)
             elif action.kind == "run":
-                self.start_job(action.label, argv)
+                self.start_job(action.label, argv, cwd)
             else:
-                self.open_agent(argv)
+                self.open_agent(argv, cwd)
 
         if action.confirm == "none":
             go()
@@ -1003,9 +1057,22 @@ class YardTuiApp(App):
             except TemplateError as error:
                 self.notify(f"{action.label}: {error}", severity="error", markup=False)
                 return
-            self.confirm_with_preview(action, argv, preview, expect, go)
+            self.confirm_with_preview(action, argv, preview, expect, go, cwd)
             return
-        self.push_screen(ConfirmScreen(action.label, show_argv(argv), expect), go)
+        self.push_screen(ConfirmScreen(action.label, self.command_line(argv, cwd), expect), go)
+
+    def command_line(self, argv: list[str], cwd: Path) -> str:
+        """The command as a confirm shows it, with its folder when that is not the manifest's."""
+        return show_argv(argv) if cwd == self.manifest.cwd else f"{show_argv(argv)}\nin: {cwd}"
+
+    def folder_of(self, action: Action, row: dict) -> Path:
+        """Where the action runs: the folder it names, relative to the manifest's; a missing one is refused here."""
+        if not action.cwd:
+            return self.manifest.cwd
+        folder = self.manifest.cwd / Path(fill_text(action.cwd, row)).expanduser()
+        if not folder.is_dir():
+            raise TemplateError(f"the folder {folder} is gone")
+        return folder
 
     @work(exclusive=True, group="goto")
     async def go(self, action: Action, row: dict) -> None:
@@ -1037,21 +1104,22 @@ class YardTuiApp(App):
         self.show_view(jump.origin)
 
     @work(group="preview")
-    async def confirm_with_preview(self, action: Action, argv: list[str], preview: list[str], expect: str, go) -> None:
+    async def confirm_with_preview(self, action: Action, argv: list[str], preview: list[str], expect: str, go, cwd: Path) -> None:
         """Runs the preview, then asks with its output in the dialog; a preview that exits non-zero refuses the action and shows why."""
-        code, text = await self.capture(action.label, preview)
+        code, text = await self.capture(action.label, preview, cwd)
         if code is None:
             return
         if code:
             self.push_screen(ShowScreen(f"Not run: {action.label}", f"{text.rstrip()}\n\n[{preview[0]} exited {code}: nothing ran]"))
             return
-        self.push_screen(ConfirmScreen(action.label, show_argv(argv), expect, preview=text.rstrip()), go)
+        self.push_screen(ConfirmScreen(action.label, self.command_line(argv, cwd), expect, preview=text.rstrip()), go)
 
     @work(exclusive=True, group="choose")
     async def choose(self, action: Action, row: dict) -> None:
         """Reads the options, lets the reader pick, runs the command with the pick; only a failure opens a window."""
         try:
-            data = await run_json(fill_argv(action.choose, row), self.manifest.cwd)
+            cwd = self.folder_of(action, row)
+            data = await run_json(fill_argv(action.choose, row), cwd)
             options = pick_rows(data, "options")
             turns = lookup(data, "with") if isinstance(data, dict) else None
             with_options = pick_rows(turns, "options") if turns else []
@@ -1071,7 +1139,7 @@ class YardTuiApp(App):
         except TemplateError as error:
             self.notify(f"{action.label}: {error}", severity="error", markup=False)
             return
-        code, text = await self.capture(action.label, argv)
+        code, text = await self.capture(action.label, argv, cwd)
         if code:
             self.push_screen(ShowScreen(f"Not done: {action.label}", f"$ {show_argv(argv)}\n{text.rstrip()}\n\n[{argv[0]} exited {code}]"))
         elif code == 0:
@@ -1081,11 +1149,11 @@ class YardTuiApp(App):
             if pane is not None:
                 pane.reload()
 
-    async def capture(self, label: str, argv: list[str]) -> tuple[int | None, str]:
+    async def capture(self, label: str, argv: list[str], cwd: Path) -> tuple[int | None, str]:
         """A short command's exit code and output (stdout and stderr); None after a notified failure to start or a timeout."""
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=self.manifest.cwd, stdin=asyncio.subprocess.DEVNULL,
+                *argv, cwd=cwd, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             )
         except OSError as error:
@@ -1104,9 +1172,9 @@ class YardTuiApp(App):
         return pane.view.id_field if pane else "id"
 
     @work(group="show")
-    async def show_output(self, action: Action, argv: list[str]) -> None:
+    async def show_output(self, action: Action, argv: list[str], cwd: Path) -> None:
         self.push_screen(wait := WaitScreen(action.label))
-        code, text = await self.capture(action.label, argv)
+        code, text = await self.capture(action.label, argv, cwd)
         if code is None:
             if not wait.closed:
                 wait.give_way()
@@ -1122,21 +1190,21 @@ class YardTuiApp(App):
             pane.reload()  # a show action may change what the view lists (a stopped process)
 
     @work(group="show")
-    async def show_outline(self, action: Action, argv: list[str], row: dict) -> None:
+    async def show_outline(self, action: Action, argv: list[str], row: dict, cwd: Path) -> None:
         """Opens the ordered output; a live one is read again every `follow` seconds while it stays open."""
         self.push_screen(wait := WaitScreen(action.label))
         outline: OutlineScreen | None = None
         try:
-            outline = await self.outline_of(action, argv, row)
+            outline = await self.outline_of(action, argv, row, cwd)
         finally:
             if not wait.closed:
                 wait.give_way(outline)
 
-    async def outline_of(self, action: Action, argv: list[str], row: dict) -> OutlineScreen | None:
+    async def outline_of(self, action: Action, argv: list[str], row: dict, cwd: Path) -> OutlineScreen | None:
         """The window of the ordered output; None after a notice of what went wrong."""
         try:
             raw = fill_argv(action.raw, row)
-            document = await run_json(argv, self.manifest.cwd)
+            document = await run_json(argv, cwd)
         except (SourceError, TemplateError) as error:
             self.notify(f"{action.label}: {error}", severity="error", markup=False)
             return None
@@ -1146,13 +1214,13 @@ class YardTuiApp(App):
 
         async def again() -> dict | None:
             try:
-                data = await run_json(argv, self.manifest.cwd)
+                data = await run_json(argv, cwd)
             except SourceError:
                 return None  # the last one stays; the next try comes by itself
             return data if isinstance(data, dict) else None
 
         async def as_it_is() -> str:
-            return (await self.capture(action.label, raw))[1]
+            return (await self.capture(action.label, raw, cwd))[1]
 
         return OutlineScreen(document, again, as_it_is if raw else None, action.follow)
 
@@ -1161,9 +1229,9 @@ class YardTuiApp(App):
         if argv is None:
             self.notify("no editor found (set $EDITOR or [yard-tui].editor)", severity="error", markup=False)
         elif agent.has_window(argv[0]):
-            self.start_job(f"Editor: {file}", argv)
+            self.start_job(f"Editor: {file}", argv, self.manifest.cwd)
         else:
-            self.open_agent(argv)
+            self.open_agent(argv, self.manifest.cwd)
 
     def copy_out(self, text: str) -> None:
         """To the terminal's clipboard. tmux keeps a program's own request to itself, so it is asked there."""
@@ -1171,9 +1239,9 @@ class YardTuiApp(App):
             self.copy_to_clipboard(text)
 
     @work(group="jobs")
-    async def start_job(self, label: str, argv: list[str]) -> None:
+    async def start_job(self, label: str, argv: list[str], cwd: Path) -> None:
         self.notify(f"Started: {label}", markup=False)
-        job = await self.jobs.run(label, argv, self.manifest.cwd)
+        job = await self.jobs.run(label, argv, cwd)
         severity = "information" if job.exit_code == 0 or job.stopped else "error"
         self.notify(f"{label}: {job.state} after {job.seconds:.0f} s (j for the output)", severity=severity, markup=False)
         self.tick()
@@ -1181,21 +1249,21 @@ class YardTuiApp(App):
         if pane is not None:
             pane.reload()
 
-    def open_agent(self, argv: list[str]) -> None:
-        if not self.manifest.cwd.is_dir():
-            self.notify(f"the working directory {self.manifest.cwd} is gone", severity="error", markup=False)
+    def open_agent(self, argv: list[str], cwd: Path) -> None:
+        if not cwd.is_dir():
+            self.notify(f"the working directory {cwd} is gone", severity="error", markup=False)
             return
-        if not agent.available(argv[0], self.manifest.cwd):
+        if not agent.available(argv[0], cwd):
             self.notify(f"{argv[0]}: command not found (set [yard-tui].agent in the manifest)", severity="error", markup=False)
             return
         if agent.use_tmux(self.manifest.agent_in_tmux):
             try:
-                agent.open_in_tmux(argv, self.manifest.cwd)
+                agent.open_in_tmux(argv, cwd)
                 return
             except Exception as error:  # noqa: BLE001 - fall back to the terminal handover
                 self.notify(f"tmux split failed ({error}); handing over the terminal.", severity="warning", markup=False)
         with self.suspend():
-            agent.run_in_terminal(argv, self.manifest.cwd)
+            agent.run_in_terminal(argv, cwd)
         self.action_reload()
 
 

@@ -10,6 +10,12 @@ command = ["./demo.py", "status", "--json"]
 stages = "stages"         # a list of {name, state}; state is done | active | failed | todo
 next = "next"
 
+[switch]                  # P keeps every view to one owner's rows; the runs name none and stay
+key = "P"
+label = "owner"
+field = "owner"
+values = ["lane-a", "lane-b"]
+
 [[views]]
 key = "1"
 title = "Tasks"

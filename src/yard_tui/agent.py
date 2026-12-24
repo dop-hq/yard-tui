@@ -23,7 +23,8 @@ def agent_argv(agent: tuple[str, ...], prompt: str) -> list[str]:
 def tmux_argv(argv: list[str], cwd: Path) -> list[str]:
     # tmux reads an argument that ends in ";" as its command separator; "\;" keeps it literal.
     safe = [part[:-1] + "\\;" if part.endswith(";") else part for part in argv]
-    return ["tmux", "split-window", "-h", "-c", str(cwd), "--", *safe]
+    folder = str(cwd).replace("#", "##")  # tmux expands its formats in the folder, "#(…)" among them
+    return ["tmux", "split-window", "-h", "-c", folder, "--", *safe]
 
 
 def available(command: str, cwd: Path) -> bool:

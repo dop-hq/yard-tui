@@ -5,6 +5,7 @@
 }
 #where { height: auto; }
 #title { width: auto; margin-right: 2; color: $accent; }
+#switch { width: auto; margin-right: 2; }
 #stages { width: 1fr; }
 #next { color: $text-muted; }
 #jobs-line { display: none; color: $text-muted; }

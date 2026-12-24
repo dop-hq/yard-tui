@@ -60,6 +60,7 @@ uv run yard-tui --manifest examples/demo/yard-tui.toml
 | `j` | jobs: everything yard-tui started, with output; `x` stops one |
 | `Enter` | what the view's `enter` names; the action's own key does the same |
 | `r` | reload the view and the header |
+| the switch's key | keep every view to the next value of the manifest's `[switch]`, then all again |
 | `?` | every key that works right now |
 | `q` | quit; jobs yard-tui started are asked to stop first |
 
@@ -81,6 +82,13 @@ command = ["./tool", "status", "--json"]
 stages = "stages"          # a list of {name, state}; state: done | active | failed | todo | skipped
 next = "next"              # a string: what comes next
 refresh = 10               # seconds; 0 = only on r
+
+[switch]                   # optional: one key that turns every view to one project, team or stage
+key = "P"
+label = "project"          # stands in the header with the chosen value
+field = "project"          # the row field that holds the value
+values = ["web", "api"]    # the key goes all, web, api, all
+all = "all"                # the word for no restriction
 
 [[views]]
 key = "1"
@@ -130,6 +138,15 @@ it ended. It is asked to stop when yard-tui quits.
 **Above the table.** `summary = "summary"` is a dotted path in the source's document to a string or
 a list of strings, shown as lines above the table.
 
+A line may also be `{"text": "3 running", "project": "web"}`, with the `[switch]`'s field: it shows only while
+the switch lets that value through.
+
+**The switch.** `[switch]` is for one console over several projects. Its key goes from all to each of `values`
+and back, and every view keeps to the rows whose `field` has that value. A row without the field belongs to all of
+them and stays, so a view that knows no project is left alone. The header names the choice, and a view that leaves
+rows out says how many it shows. The filter and `goto` work on what the switch leaves. The choice is kept for the
+next start, beside the panels; `:` offers each value by name.
+
 **Times.** A column `{ since = "started_at", until = "ended_at", label = "for" }` shows the time
 since an epoch in seconds and counts on every second by itself; `until` is optional, and once that
 field is filled the time stands still.
@@ -159,6 +176,10 @@ yard-tui remembers which side panels were left open, in `$XDG_STATE_HOME/yard-tu
 row into one argv element. Commands never go through a shell, so a value with spaces, quotes
 or `;` stays one argument. `{{` and `}}` give literal braces. A missing field refuses the
 action and says which one.
+
+**The folder.** Commands and the agent run in `[yard-tui].cwd`. `cwd = "{folder}"` on a `run` or `chat` action
+names another one from the row, for a console over several checkouts; it is relative to `[yard-tui].cwd`, and so
+is a relative command to the folder itself. A confirm names the folder. A folder that is gone refuses the action.
 
 **Confirm.** `yes` shows the exact command and runs on `y`. `typed` asks you to type the
 row's id (or the field named in `confirm_field`) for the things that are hard to undo.
@@ -231,7 +252,7 @@ comes back when the agent exits. yard-tui does not embed or reimplement the agen
 ## Principles
 
 1. **Your CLI stays the truth.** yard-tui holds no state about your pipeline, only which panels you
-   left open; every action is a command you could type, and the confirm dialog shows it.
+   left open and where the switch stands; every action is a command you could type, and the confirm dialog shows it.
 2. **JSON in, never scraped text.** Views read structured output, so your scripts' human
    output can change freely.
 3. **yard-tui can die.** Long work belongs to your pipeline's own processes; yard-tui reads their

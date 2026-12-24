@@ -18,6 +18,10 @@ Where a view's rows come from: a JSON `command`, a live line-delimited JSON `str
 
 A command (`run`), coding-agent handoff (`chat`) or jump to the matching rows of another view (`goto`) bound to a key on a view row; `run` and `chat` also globally across views.
 
+## Switch
+
+One key (`[switch]`) that keeps every view to the rows whose `field` has the chosen value, or shows all.
+
 ## Detail
 
 The pane below (or beside) the table showing the selected row's content from a `field` or `command`.

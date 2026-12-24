@@ -18,14 +18,15 @@ CONFIRM_LEVELS = ("none", "yes", "typed")
 RESERVED_KEYS = set("0123456789") | set("qjr:?/")
 
 KNOWN = {
-    "manifest": ("yard-tui", "context", "views", "actions"),
+    "manifest": ("yard-tui", "context", "switch", "views", "actions"),
     "yard-tui": ("title", "cwd", "agent", "agent_in_tmux", "editor"),
     "context": ("command", "stages", "next", "refresh"),
+    "switch": ("key", "label", "field", "values", "all"),
     "view": ("key", "title", "source", "columns", "id", "detail", "actions", "refresh", "sort", "summary", "tone", "enter"),
     "source": ("command", "stream", "rows", "glob", "alive"),
     "detail": ("command", "format", "field", "also", "side"),
     "panel": ("key", "label", "command", "format", "field"),
-    "action": ("key", "label", "run", "chat", "confirm", "confirm_field", "show", "raw", "follow", "preview", "choose", "goto"),
+    "action": ("key", "label", "run", "chat", "confirm", "confirm_field", "show", "raw", "follow", "preview", "choose", "goto", "cwd"),
     "goto": ("view", "filter", "empty"),
     "column": ("field", "label", "since", "until"),
 }
@@ -96,11 +97,12 @@ class Action:
     goto: str = ""  # the key of the view it opens on the rows `goto_filter` keeps
     goto_filter: str = ""
     goto_empty: str = ""  # what to say when nothing there belongs to the row
+    cwd: str = ""  # the folder it runs in, filled from the row; empty: the manifest's
 
     @property
     def needs_row(self) -> bool:
         """Whether any placeholder is filled from the row."""
-        text = " ".join((*self.run, *self.preview, *self.choose, self.chat)).replace("{choice}", "").replace("{with}", "")
+        text = " ".join((*self.run, *self.preview, *self.choose, self.chat, self.cwd)).replace("{choice}", "").replace("{with}", "")
         return "{" in text or self.confirm == "typed" or not self.choose
 
     @property
@@ -133,6 +135,17 @@ class Context:
 
 
 @dataclass(frozen=True)
+class Switch:
+    """One key that keeps every view to the rows whose `field` has the chosen value; "" stands for all."""
+
+    key: str
+    label: str
+    field: str
+    values: tuple[str, ...]
+    all: str = "all"  # the word for no restriction
+
+
+@dataclass(frozen=True)
 class Manifest:
     title: str
     cwd: Path
@@ -143,6 +156,7 @@ class Manifest:
     context: Context | None = None
     editor: tuple[str, ...] = ()  # opens {file} at {line}; empty: $VISUAL, $EDITOR, or one that is installed
     path: Path | None = field(default=None, compare=False)
+    switch: Switch | None = None
 
 
 def find_manifest(explicit: str | None, cwd: Path | None = None) -> Path:
@@ -195,6 +209,8 @@ def parse_manifest(data: dict, base: Path, path: Path | None = None) -> Manifest
             refresh=_number(ctx.get("refresh", 0), "[context].refresh"),
         )
 
+    switch = _switch(data["switch"]) if "switch" in data else None
+
     raw_views = data.get("views", [])
     if not isinstance(raw_views, list) or not raw_views:
         raise ManifestError("the manifest needs at least one [[views]] table")
@@ -205,9 +221,11 @@ def parse_manifest(data: dict, base: Path, path: Path | None = None) -> Manifest
     for action in actions:
         if action.goto:
             raise ManifestError(f"global action '{action.key}': a jump starts from a row, so it belongs to a view")
-        if action.confirm_field or (action.needs_row if action.choose else any("{" in part for part in (*action.run, *action.preview, action.chat))):
+        if action.confirm_field or (action.needs_row if action.choose else any("{" in part for part in (*action.run, *action.preview, action.chat, action.cwd))):
             raise ManifestError(f"global action '{action.key}': has no row, so it cannot use {{field}} placeholders")
     _unique([a.key for a in actions], "global action keys")
+    if switch and switch.key in {a.key for a in actions}:
+        raise ManifestError(f"[switch].key: '{switch.key}' is also a global action key")
     for view in views:
         for action in view.actions:
             if action.goto and action.goto not in {v.key for v in views if v is not view}:
@@ -216,8 +234,24 @@ def parse_manifest(data: dict, base: Path, path: Path | None = None) -> Manifest
         clash = ({a.key for a in view.actions} | panels) & {a.key for a in actions}
         if clash:
             raise ManifestError(f"view '{view.title}': action keys {sorted(clash)} are also global action keys")
+        if switch and switch.key in {a.key for a in view.actions} | panels:
+            raise ManifestError(f"view '{view.title}': the key '{switch.key}' is also the key of the [switch]")
 
-    return Manifest(title, cwd, agent, agent_in_tmux, views, actions, context, editor, path)
+    return Manifest(title, cwd, agent, agent_in_tmux, views, actions, context, editor, path, switch)
+
+
+def _switch(raw: object) -> Switch:
+    s = _table(raw, "[switch]", "switch")
+    key = _str(s.get("key"), "[switch].key")
+    _action_key(key, "[switch]")
+    values = s.get("values")
+    if not isinstance(values, list) or not values or not all(isinstance(v, str) and v for v in values):
+        raise ManifestError('[switch].values: list the values to turn to, e.g. ["web", "api"]')
+    _unique(values, "[switch].values")
+    name = _str(s.get("field"), "[switch].field")
+    if not name:
+        raise ManifestError("[switch].field: name the row field that holds the value")
+    return Switch(key, _str(s.get("label", name), "[switch].label"), name, tuple(values), _str(s.get("all", "all"), "[switch].all"))
 
 
 def _view(raw: object, index: int) -> View:
@@ -320,6 +354,8 @@ def _action(raw: object, where: str) -> Action:
         raise ManifestError(f"{where}: give exactly one of 'run' (a command), 'chat' (a prompt for the agent) or 'goto' (another view)")
     if "goto" in a and ("confirm" in a or "confirm_field" in a):
         raise ManifestError(f"{where}: only a 'run' or 'chat' action is confirmed")
+    if "goto" in a and "cwd" in a:
+        raise ManifestError(f"{where}.cwd: a jump runs nothing, so it has no folder")
     goto = _table(a.get("goto", {}), f"{where}.goto", "goto")
     confirm = a.get("confirm", "none")
     if confirm is True:
@@ -362,6 +398,7 @@ def _action(raw: object, where: str) -> Action:
         goto=_str(goto.get("view"), f"{where}.goto.view") if "goto" in a else "",
         goto_filter=_goto_filter(goto.get("filter"), f"{where}.goto.filter") if "goto" in a else "",
         goto_empty=_str(goto["empty"], f"{where}.goto.empty") if "empty" in goto else "",
+        cwd=_str(a.get("cwd", ""), f"{where}.cwd"),
     )
 
 

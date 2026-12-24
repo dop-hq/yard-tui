@@ -177,7 +177,7 @@ async def test_the_outline_opens_at_the_first_red_and_n_goes_round_them(provider
 async def test_the_outline_searches_edits_copies_and_shows_the_raw_output(provider, monkeypatch):
     app = YardTuiApp(load_manifest(provider))
     done = []
-    monkeypatch.setattr(app, "open_agent", lambda argv: done.append(argv))
+    monkeypatch.setattr(app, "open_agent", lambda argv, cwd: done.append(argv))
     monkeypatch.setattr(app, "copy_out", lambda text: done.append(text))
     async with app.run_test(size=(140, 40)) as pilot:
         tree = await open_outline(pilot, app)

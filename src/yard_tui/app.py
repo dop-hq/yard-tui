@@ -35,7 +35,7 @@ from .panels import TONES, DETAIL_TIMEOUT, DetailPanel
 from .prefs import keep_side, side_open
 from .reading import ReadingMarkdown
 from .runner import Job, Jobs
-from .sources import SourceError, load_document, pick_rows, run_json, stream_json
+from .sources import SourceError, kill, load_document, pick_rows, run_json, stream_json
 from .template import TemplateError, fill_argv, fill_text, lookup, show_argv
 
 STAGE_MARKS = {"done": "✓", "active": "●", "failed": "✗", "todo": "·", "skipped": "–"}
@@ -1019,7 +1019,7 @@ class YardTuiApp(App):
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), DETAIL_TIMEOUT)
         except TimeoutError:
-            proc.kill()
+            kill(proc)
             self.notify(f"{label}: no answer within {DETAIL_TIMEOUT:.0f} s", severity="error", markup=False)
             return None, ""
         return proc.returncode, out.decode(errors="replace")

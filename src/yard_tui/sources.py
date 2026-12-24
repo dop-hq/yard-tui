@@ -41,7 +41,7 @@ async def run_json(command: tuple[str, ...] | list[str], cwd: Path, timeout: flo
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except TimeoutError as error:
-        proc.kill()
+        kill(proc)
         await proc.wait()
         raise SourceError(f"{command[0]}: no answer within {timeout:.0f} s") from error
     if proc.returncode != 0:
@@ -90,6 +90,14 @@ async def stream_json(command: tuple[str, ...], cwd: Path) -> AsyncIterator[obje
         listener.cancel()
         stop_group(proc)
         proc._transport.close()  # nobody reads its pipes any more; left open, they complain once the loop is gone
+
+
+def kill(proc: asyncio.subprocess.Process) -> None:
+    """Ends a command that ran out of time; one that ended by itself in the same moment is no error."""
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
 
 
 def stop_group(proc: asyncio.subprocess.Process) -> None:

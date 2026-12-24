@@ -16,6 +16,7 @@ from textual.widgets import Markdown, Static
 
 from .manifest import Detail
 from .reading import ReadingMarkdown
+from .sources import kill
 from .template import TemplateError, fill_argv, lookup
 
 DETAIL_TIMEOUT = 30.0
@@ -128,7 +129,7 @@ class DetailPanel(VerticalScroll):
             out, _ = await asyncio.wait_for(proc.communicate(), DETAIL_TIMEOUT)
         except (TimeoutError, asyncio.CancelledError) as error:
             if proc.returncode is None:
-                proc.kill()
+                kill(proc)
             if isinstance(error, asyncio.CancelledError):
                 raise  # the cursor moved on; a newer detail is on its way
             self.show(f"detail: {argv[0]} gave no answer within {DETAIL_TIMEOUT:.0f} s")

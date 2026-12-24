@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -6,7 +7,7 @@ import sys
 import pytest
 
 from yard_tui.manifest import Source
-from yard_tui.sources import SourceError, load_rows, pick_rows, read_glob
+from yard_tui.sources import SourceError, kill, load_rows, pick_rows, read_glob
 
 
 def test_pick_rows_follows_the_path_or_takes_the_document():
@@ -56,3 +57,11 @@ def test_alive_hides_rows_whose_process_is_gone(tmp_path):
     (tmp_path / "dead.json").write_text(json.dumps({"id": "dead", "pid": dead.pid}))
     (tmp_path / "none.json").write_text(json.dumps({"id": "none"}))
     assert [r["id"] for r in read_glob("*.json", tmp_path, alive="pid")] == ["live"]
+
+
+async def test_a_command_that_ended_at_the_moment_of_the_kill_is_no_error():
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", "")
+    await proc.wait()
+    with pytest.raises(ProcessLookupError):
+        proc.kill()
+    kill(proc)

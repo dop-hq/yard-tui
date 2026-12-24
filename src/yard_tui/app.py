@@ -11,6 +11,7 @@ import asyncio
 import re
 import json
 import time
+from dataclasses import dataclass
 from functools import partial
 
 from rich.text import Text
@@ -20,6 +21,7 @@ from textual.binding import Binding
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.content import Content
 from textual.markup import escape
+from textual.message import Message
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Footer, Input, Label, OptionList, RichLog, Static, TabbedContent, TabPane
@@ -124,6 +126,32 @@ def key_line(pairs: list[tuple[str, str]]) -> Text:
         text.append(key, style="bold")
         text.append(f" {label}")
     return text
+
+
+def action_pairs(view: View) -> list[tuple[str, str]]:
+    """The keys of a view's actions with their labels; Enter stands with the key it repeats."""
+    return [(f"Enter/{a.key}" if a.key == view.enter else a.key, a.label) for a in view.actions]
+
+
+@dataclass(frozen=True)
+class Jump:
+    """The way a `goto` action took, for as long as the reader stays on what it showed."""
+
+    key: str  # the action's key, which leads back
+    origin: str  # the view it started from
+    target: str
+    query: str  # the filter it set there
+    before: str  # the target's filter before the jump
+
+
+class RowTable(DataTable):
+    """A view's table. Enter on a row is a message of its own: a click selects a row too, and only moves there."""
+
+    class Entered(Message):
+        pass
+
+    def action_select_cursor(self) -> None:
+        self.post_message(self.Entered())
 
 
 class Stepper(Static):
@@ -367,7 +395,7 @@ class ViewPane(TabPane):
         yield Input(placeholder="filter: text  column:text  !text", classes="filter")
         # The detail sits under the table, full width, so a terminal selection of its lines copies them whole.
         with Vertical():
-            yield DataTable(cursor_type="row", zebra_stripes=True)
+            yield RowTable(cursor_type="row", zebra_stripes=True)
             detail, cwd = self.view.detail, self.app.manifest.cwd
             with Horizontal(classes="below"):
                 yield DetailPanel(detail, cwd, classes="detail")
@@ -379,7 +407,7 @@ class ViewPane(TabPane):
         yield Static(self.hints(), classes="hints")
 
     def hints(self) -> Text:
-        pairs = [(a.key, a.label) for a in self.view.actions]
+        pairs = action_pairs(self.view)
         for panel in self.view.detail.keyed if self.view.detail else ():
             pairs.append((panel.key, panel.label))
         return key_line(pairs) if pairs else Text("no actions", style="dim")
@@ -428,6 +456,12 @@ class ViewPane(TabPane):
 
     @work(exclusive=True, group="load")
     async def load(self, force_detail: bool) -> None:
+        await self.fetch(force_detail)
+
+    async def fetch(self, force_detail: bool = False) -> None:
+        """Reads the source once and shows its rows, or why it cannot; a stream's rows are always the latest."""
+        if self.view.source.kind == "stream":
+            return
         try:
             data, rows = await load_document(self.view.source, self.app.manifest.cwd)
         except SourceError as error:
@@ -466,9 +500,12 @@ class ViewPane(TabPane):
         if self.table() is not None:
             self.show_rows(force_detail)
 
+    def matching(self, query: str) -> list[dict]:
+        terms = parse_query(query, self.view.columns)
+        return [row for row in self.source_rows if row_matches(terms, lambda field, row=row: cell(lookup(row, field)))]
+
     def kept(self) -> list[dict]:
-        terms = parse_query(self.query_text, self.view.columns)
-        rows = [row for row in self.source_rows if row_matches(terms, lambda field, row=row: cell(lookup(row, field)))]
+        rows = self.matching(self.query_text)
         if self.sort_by is None:
             return rows
         key, descending = self.sort_by
@@ -607,6 +644,12 @@ class ViewPane(TabPane):
         self.query_text = event.value
         self.show_rows()
 
+    def filter_by(self, query: str) -> None:
+        """Puts a query into the filter box as if it were typed; an empty one hides the box."""
+        box = self.filter_box()
+        box.set_class(bool(query), "open")
+        box.value = query
+
     @on(Input.Submitted, ".filter")
     def filter_kept(self) -> None:
         self.leave_filter(clear=not self.filtering)
@@ -622,6 +665,12 @@ class ViewPane(TabPane):
     @on(DataTable.RowHighlighted)
     def highlighted(self) -> None:
         self.load_details()
+
+    @on(RowTable.Entered)
+    def entered(self) -> None:
+        action = next((a for a in self.view.actions if a.key == self.view.enter), None)
+        if action is not None:
+            self.app.trigger_on(self, action)
 
 
 class YardTuiCommands(Provider):
@@ -673,6 +722,7 @@ class YardTuiApp(App):
         self.title = manifest.title
         self.jobs = Jobs()
         self.jobs_line = ""
+        self.jump: Jump | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="head"):
@@ -733,6 +783,8 @@ class YardTuiApp(App):
         return pane if isinstance(pane, ViewPane) else None
 
     def show_view(self, key: str) -> None:
+        if self.jump is not None and key != self.jump.target:
+            self.jump = None
         self.query_one("#views", TabbedContent).active = f"view-{key}"
         pane = self.active_view()
         if pane is not None:
@@ -755,6 +807,10 @@ class YardTuiApp(App):
                 pane.open_filter()
                 return
         key = event.character or event.key
+        if pane is not None and self.leads_back(pane, key):
+            event.stop()
+            self.go_back(pane)
+            return
         if key and key in "123456789" and any(v.key == key for v in self.manifest.views):
             event.stop()
             self.show_view(key)
@@ -766,10 +822,7 @@ class YardTuiApp(App):
             for action in pane.view.actions:
                 if action.key == key:
                     event.stop()
-                    if pane.selected is None and action.needs_row:
-                        self.notify("No row selected.", severity="warning")
-                    else:
-                        self.trigger(action, pane.selected)
+                    self.trigger_on(pane, action)
                     return
         for action in self.manifest.actions:
             if action.key == key:
@@ -795,7 +848,7 @@ class YardTuiApp(App):
         pane = self.active_view()
         sections = [
             ("Views", [(v.key, v.title) for v in self.manifest.views]),
-            (f"On a row of {pane.view.title}" if pane else "On a row", [(a.key, a.label) for a in pane.view.actions] if pane else []),
+            (f"On a row of {pane.view.title}" if pane else "On a row", action_pairs(pane.view) if pane else []),
             ("Panels", [(d.key, d.label) for d in pane.view.detail.keyed] if pane and pane.view.detail else []),
             ("Anywhere", [(a.key, a.label) for a in self.manifest.actions]),
             (
@@ -826,8 +879,17 @@ class YardTuiApp(App):
 
     # -- actions ----------------------------------------------------------
 
+    def trigger_on(self, pane: ViewPane, action: Action) -> None:
+        if pane.selected is None and action.needs_row:
+            self.notify("No row selected.", severity="warning")
+        else:
+            self.trigger(action, pane.selected)
+
     def trigger(self, action: Action, row: dict | None) -> None:
         row = row or {}
+        if action.goto:
+            self.go(action, row)
+            return
         if action.choose:
             self.choose(action, row)
             return
@@ -869,6 +931,35 @@ class YardTuiApp(App):
             self.confirm_with_preview(action, argv, preview, expect, go)
             return
         self.push_screen(ConfirmScreen(action.label, show_argv(argv), expect), go)
+
+    @work(exclusive=True, group="goto")
+    async def go(self, action: Action, row: dict) -> None:
+        """Opens the other view on the rows that belong to this one; without any it stays and says so."""
+        origin, target = self.active_view(), self.query_one(f"#view-{action.goto}", ViewPane)
+        try:
+            query = fill_text(action.goto_filter, row, quoted=True)
+        except TemplateError as error:
+            self.notify(f"{action.label}: {error}", severity="warning", markup=False)
+            return
+        await target.fetch()
+        if origin is None or self.active_view() is not origin:
+            return  # the reader went elsewhere meanwhile
+        if not target.matching(query):
+            self.notify(f"{target.view.title} has no row for this one ({query})", severity="warning", markup=False)
+            return
+        self.jump = Jump(action.key, origin.view.key, target.view.key, query, target.query_text)
+        target.filter_by(query)
+        self.show_view(target.view.key)
+
+    def leads_back(self, pane: ViewPane, key: str) -> bool:
+        """Whether the key takes the reader back: until they change the filter the jump set, or leave the view."""
+        return self.jump is not None and (key, pane.view.key, pane.query_text) == (self.jump.key, self.jump.target, self.jump.query)
+
+    def go_back(self, pane: ViewPane) -> None:
+        jump, self.jump = self.jump, None
+        assert jump is not None
+        pane.filter_by(jump.before)
+        self.show_view(jump.origin)
 
     @work(group="preview")
     async def confirm_with_preview(self, action: Action, argv: list[str], preview: list[str], expect: str, go) -> None:

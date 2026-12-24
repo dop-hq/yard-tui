@@ -53,10 +53,11 @@ uv run yard-tui --manifest examples/demo/yard-tui.toml
 | `↑` `↓` | move through rows; the detail pane under the table follows |
 | click a column head | sort by it (▲), again turns it round (▼), a third time gives the source's order back; numbers with a unit (`100 MB`, `#401`) sort by the number, empty cells stay below |
 | `Space` | fold the detail pane (and the jobs output) away, or back; full width, so a terminal selection copies its lines whole |
-| `/` | filter the rows: `text` anywhere, `column:text` in one column (a column's field or label, or their start), `!` turns a word round, quotes keep spaces; all words must match. Enter keeps the filter, `Esc` clears it |
+| `/` | filter the rows: `text` anywhere, `column:text` in one column (a column's field or label, or their start), `field:=text` for the whole value of a field, shown or not, `!` turns a word round, quotes keep spaces; all words must match. Enter keeps the filter, `Esc` clears it |
 | a view's action keys | shown in the bar under the table |
 | `:` or `Ctrl+P` | command palette: views, global actions, the current row's actions |
 | `j` | jobs: everything yard-tui started, with output; `x` stops one |
+| `Enter` | what the view's `enter` names; the action's own key does the same |
 | `r` | reload the view and the header |
 | `?` | every key that works right now |
 | `q` | quit; jobs yard-tui started are asked to stop first |
@@ -89,6 +90,7 @@ id = "id"                  # identifies a row (default: the first column)
 detail = { command = ["./tool", "show", "{id}"], format = "markdown" }
 refresh = 5
 sort = "-id"               # a field; a leading - sorts descending
+enter = "b"                # the action key that Enter starts too
 
 [[views.actions]]
 key = "b"
@@ -196,6 +198,23 @@ long to read from top to bottom. It opens at the first red entry, or at the end.
 
 With `follow = 2` a document that says `"live": true` is read again every 2 seconds; what you folded
 and where you are stays, and at the end it runs along.
+
+**Go to another view.** `goto` opens another view on the rows that belong to this one:
+
+```toml
+[[views.actions]]
+key = "g"
+label = "Runs of this task"
+goto = { view = "2", filter = "task:={id}" }
+```
+
+`view` is the other view's key, and `filter` is what you would type after `/`, filled from the row.
+It stands in the filter box there: `Esc` clears it, and until then the same key leads back to where you
+came from. Without a row to show, yard-tui stays and says so.
+
+**Enter.** `enter = "s"` on a view names the action key that `Enter` starts too, for the one look you
+take most. An action that opens a window makes a pair of it: `Enter` goes in, `Esc` comes out. A click
+only selects the row.
 
 **Markdown.** In a `markdown` detail or window, long lines in code blocks wrap, and a block marked
 `diff` shows added and removed lines in colour.

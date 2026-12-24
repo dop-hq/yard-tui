@@ -21,7 +21,9 @@ class TemplateError(KeyError):
         return str(self.args[0])
 
 
-def fill_text(text: str, row: Mapping[str, object]) -> str:
+def fill_text(text: str, row: Mapping[str, object], quoted: bool = False) -> str:
+    """`quoted` keeps a value with spaces one word of a filter."""
+
     def replace(match: re.Match[str]) -> str:
         token = match.group(0)
         if token == "{{":
@@ -32,7 +34,8 @@ def fill_text(text: str, row: Mapping[str, object]) -> str:
         value = lookup(row, name)
         if value is None:
             raise TemplateError(f"the row has no field '{name}'")
-        return value if isinstance(value, str) else str(value)
+        filled = value if isinstance(value, str) else str(value)
+        return shlex.quote(filled) if quoted else filled
 
     return _PLACEHOLDER.sub(replace, text)
 

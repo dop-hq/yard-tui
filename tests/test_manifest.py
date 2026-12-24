@@ -17,7 +17,8 @@ def test_the_demo_manifest_loads(demo):
     assert [v.title for v in demo.views] == ["Tasks", "Runs"]
     tasks = demo.views[0]
     assert tasks.detail and tasks.detail.format == "markdown"
-    assert [a.key for a in tasks.actions] == ["b", "v", "d", "c"]
+    assert [a.key for a in tasks.actions] == ["b", "v", "d", "c", "g"]
+    assert (tasks.enter, tasks.actions[4].goto, tasks.actions[4].goto_filter) == ("v", "2", "task:={id}")
     assert tasks.actions[1].show == "markdown"
     assert tasks.actions[2].preview == ("./demo.py", "plan", "{id}") and tasks.actions[2].confirm == "yes"
     assert demo.views[1].source.kind == "glob"

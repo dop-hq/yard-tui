@@ -16,6 +16,7 @@ title = "Tasks"
 source = { command = ["./demo.py", "tasks", "--json"], rows = "tasks" }
 columns = ["id", "status", "owner", { field = "minutes", label = "min" }, "title"]
 detail = { command = ["./demo.py", "show", "{id}"], format = "markdown" }
+enter = "v"               # Enter opens the task, Esc closes it
 
 [[views.actions]]
 key = "b"
@@ -39,6 +40,11 @@ preview = ["./demo.py", "plan", "{id}"]   # its output stands in the confirm dia
 key = "c"
 label = "Ask the agent"
 chat = "Look at task {id} ({title}) and tell me what blocks it."
+
+[[views.actions]]
+key = "g"
+label = "Runs of the task"
+goto = { view = "2", filter = "task:={id}" }   # the same key leads back
 
 [[views]]
 key = "2"

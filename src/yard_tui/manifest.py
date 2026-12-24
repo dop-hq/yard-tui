@@ -21,11 +21,12 @@ KNOWN = {
     "manifest": ("yard-tui", "context", "views", "actions"),
     "yard-tui": ("title", "cwd", "agent", "agent_in_tmux", "editor"),
     "context": ("command", "stages", "next", "refresh"),
-    "view": ("key", "title", "source", "columns", "id", "detail", "actions", "refresh", "sort", "summary", "tone"),
+    "view": ("key", "title", "source", "columns", "id", "detail", "actions", "refresh", "sort", "summary", "tone", "enter"),
     "source": ("command", "stream", "rows", "glob", "alive"),
     "detail": ("command", "format", "field", "also", "side"),
     "panel": ("key", "label", "command", "format", "field"),
-    "action": ("key", "label", "run", "chat", "confirm", "confirm_field", "show", "raw", "follow", "preview", "choose"),
+    "action": ("key", "label", "run", "chat", "confirm", "confirm_field", "show", "raw", "follow", "preview", "choose", "goto"),
+    "goto": ("view", "filter"),
     "column": ("field", "label", "since", "until"),
 }
 
@@ -92,6 +93,8 @@ class Action:
     follow: float = 0.0  # of an outline: how often a live one is read again, in seconds
     preview: tuple[str, ...] = ()  # a command whose output the confirm dialog shows; a non-zero exit refuses the action
     choose: tuple[str, ...] = ()  # a command that prints the options; the picked one fills {choice} and {with}
+    goto: str = ""  # the key of the view it opens on the rows `goto_filter` keeps
+    goto_filter: str = ""
 
     @property
     def needs_row(self) -> bool:
@@ -101,7 +104,7 @@ class Action:
 
     @property
     def kind(self) -> str:
-        return "run" if self.run else "chat"
+        return "run" if self.run else "goto" if self.goto else "chat"
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,7 @@ class View:
     sort: str = ""
     summary: str = ""  # dotted path to the lines shown above the table: a string or a list of strings
     tone: str = ""  # the row field naming its colour
+    enter: str = ""  # the key of the action that Enter starts too
 
 
 @dataclass(frozen=True)
@@ -198,10 +202,15 @@ def parse_manifest(data: dict, base: Path, path: Path | None = None) -> Manifest
 
     actions = tuple(_action(a, f"[[actions]] #{i + 1}") for i, a in enumerate(data.get("actions", [])))
     for action in actions:
+        if action.goto:
+            raise ManifestError(f"global action '{action.key}': a jump starts from a row, so it belongs to a view")
         if action.confirm_field or (action.needs_row if action.choose else any("{" in part for part in (*action.run, *action.preview, action.chat))):
             raise ManifestError(f"global action '{action.key}': has no row, so it cannot use {{field}} placeholders")
     _unique([a.key for a in actions], "global action keys")
     for view in views:
+        for action in view.actions:
+            if action.goto and action.goto not in {v.key for v in views if v is not view}:
+                raise ManifestError(f"view '{view.title}': action '{action.label}'.goto.view: no other view has the key '{action.goto}'")
         panels = {d.key for d in (view.detail.keyed if view.detail else ())}
         clash = ({a.key for a in view.actions} | panels) & {a.key for a in actions}
         if clash:
@@ -252,6 +261,9 @@ def _view(raw: object, index: int) -> View:
             detail = _detail(raw_detail, f"{where}.detail")
 
     actions = tuple(_action(a, f"{where} action #{i + 1}") for i, a in enumerate(v.get("actions", [])))
+    enter = _str(v.get("enter", ""), f"{where}.enter")
+    if enter and enter not in {a.key for a in actions}:
+        raise ManifestError(f"{where}.enter: no action of the view has the key '{enter}'")
     _unique([a.key for a in actions] + [d.key for d in (detail.keyed if detail else ())], f"{where} action and panel keys")
 
     return View(
@@ -266,6 +278,7 @@ def _view(raw: object, index: int) -> View:
         sort=_str(v.get("sort", ""), f"{where}.sort"),
         summary=_str(v.get("summary", ""), f"{where}.summary"),
         tone=_str(v.get("tone", ""), f"{where}.tone"),
+        enter=enter,
     )
 
 
@@ -302,8 +315,11 @@ def _action(raw: object, where: str) -> Action:
     label = _str(a.get("label"), f"{where}.label")
     where = f"action '{label}'"
     _action_key(key, where)
-    if ("run" in a) == ("chat" in a):
-        raise ManifestError(f"{where}: give exactly one of 'run' (a command) or 'chat' (a prompt for the agent)")
+    if sum(kind in a for kind in ("run", "chat", "goto")) != 1:
+        raise ManifestError(f"{where}: give exactly one of 'run' (a command), 'chat' (a prompt for the agent) or 'goto' (another view)")
+    if "goto" in a and ("confirm" in a or "confirm_field" in a):
+        raise ManifestError(f"{where}: only a 'run' or 'chat' action is confirmed")
+    goto = _table(a.get("goto", {}), f"{where}.goto", "goto")
     confirm = a.get("confirm", "none")
     if confirm is True:
         confirm = "yes"
@@ -342,7 +358,16 @@ def _action(raw: object, where: str) -> Action:
         confirm_field=_str(a.get("confirm_field", ""), f"{where}.confirm_field"),
         preview=_argv(a["preview"], f"{where}.preview") if "preview" in a else (),
         choose=_argv(a["choose"], f"{where}.choose") if "choose" in a else (),
+        goto=_str(goto.get("view"), f"{where}.goto.view") if "goto" in a else "",
+        goto_filter=_goto_filter(goto.get("filter"), f"{where}.goto.filter") if "goto" in a else "",
     )
+
+
+def _goto_filter(value: object, where: str) -> str:
+    text = _str(value, where) if value else ""
+    if not text.strip():
+        raise ManifestError(f"{where}: say which rows belong to this one, e.g. \"task:={{id}}\"")
+    return text
 
 
 def _column(raw: object, where: str) -> Column:

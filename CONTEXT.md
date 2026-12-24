@@ -16,7 +16,7 @@ Where a view's rows come from: a JSON `command`, a live line-delimited JSON `str
 
 ## Action
 
-A command (`run`) or coding-agent handoff (`chat`) bound to a key on a view row or globally across views.
+A command (`run`), coding-agent handoff (`chat`) or jump to the matching rows of another view (`goto`) bound to a key on a view row; `run` and `chat` also globally across views.
 
 ## Detail
 

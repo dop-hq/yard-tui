@@ -78,3 +78,16 @@ async def test_slash_filters_the_table_and_esc_shows_every_row_again(tmp_path):
         assert table.row_count == 2
         await pilot.press("escape")  # from the table: clears the kept filter
         await settle(pilot, lambda: table.row_count == 3)
+
+
+def test_a_whole_value_is_asked_for_with_equals_also_of_a_field_no_column_shows():
+    def kept(query, row):
+        terms = parse_query(query, [Column("id", "id"), Column("where", "place")])
+        return row_matches(terms, lambda field: str(row.get(field, "–")))
+
+    row = {"id": "a", "where": "lane-1", "folder": "Tree 12"}
+    assert kept("place:=lane-1", row) and kept("where:=LANE-1", row)
+    assert not kept("place:=lane", row)
+    assert kept("folder:='tree 12'", row) and not kept("folder:=tree", row)
+    assert kept("!folder:=tree", row)
+    assert kept("folder:=", row)  # nothing typed after it yet

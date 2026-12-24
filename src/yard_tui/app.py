@@ -33,7 +33,7 @@ from .manifest import Action, Column, Manifest, View
 from .outline import OutlineScreen
 from .panels import TONES, DETAIL_TIMEOUT, DetailPanel
 from .prefs import keep_side, side_open
-from .reading import ReadingMarkdown
+from .reading import ReadingMarkdown, parts
 from .runner import Job, Jobs
 from .sources import SourceError, kill, load_document, pick_rows, run_json, stream_json
 from .template import TemplateError, fill_argv, fill_text, lookup, show_argv
@@ -268,8 +268,64 @@ class ShowScreen(ModalScreen[None]):
         with Vertical(id="show"):
             yield Label(Text(self.label, style="bold"))
             with VerticalScroll(id="show-body"):
-                yield ReadingMarkdown(self.text) if self.markdown else Static(Text(self.text))
+                if not self.markdown:
+                    yield Static(Text(self.text))
             yield Label(Text("Esc closes this.", style="dim"))
+
+    def on_mount(self) -> None:
+        if self.markdown:
+            self.lay_out()
+
+    @work
+    async def lay_out(self) -> None:
+        body = self.query_one("#show-body")
+        for part in parts(self.text):
+            await body.mount(ReadingMarkdown(part))
+            await asyncio.sleep(0.01)  # time for a key
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class WaitScreen(ModalScreen[None]):
+    """Stands where a command's output will be while the command runs, so that a key has its answer at once.
+
+    Esc closes it. The command then ends by itself and its output is not shown; it may be one that changes something.
+    """
+
+    BINDINGS = [Binding("escape,q", "close", "Close")]
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self.label = label
+        self.output: Screen | None = None
+        self.over = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="show"):
+            yield Label(Text(self.label, style="bold"))
+            with VerticalScroll(id="show-body"):
+                yield Static(Text("Loading …", style="dim"))
+            yield Label(Text("Esc closes this.", style="dim"))
+
+    @property
+    def closed(self) -> bool:
+        return self not in self.app.screen_stack
+
+    def give_way(self, output: Screen | None = None) -> None:
+        """The output, if there is one, takes this place; under another window (the command palette) only once that is closed."""
+        self.output, self.over = output, True
+        if self.app.screen is self:
+            self.on_screen_resume()
+
+    def on_screen_resume(self) -> None:
+        if not self.over:
+            return
+        self.over = False  # its own opening may still be told to it afterwards
+        if self.output is not None:
+            self.app.switch_screen(self.output)
+        else:
+            self.dismiss(None)
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -800,6 +856,9 @@ class YardTuiApp(App):
                 event.stop()
                 pane.leave_filter(clear=True)
                 return
+            if event.key == "escape":
+                self.clear_notifications()
+                return
             if in_box:
                 return  # the filter box takes the typing
             if event.character == "/":
@@ -939,13 +998,13 @@ class YardTuiApp(App):
         try:
             query = fill_text(action.goto_filter, row, quoted=True)
         except TemplateError as error:
-            self.notify(f"{action.label}: {error}", severity="warning", markup=False)
+            self.notify(action.goto_empty or f"{action.label}: {error}", severity="warning", markup=False)
             return
         await target.fetch()
         if origin is None or self.active_view() is not origin:
             return  # the reader went elsewhere meanwhile
         if not target.matching(query):
-            self.notify(f"{target.view.title} has no row for this one ({query})", severity="warning", markup=False)
+            self.notify(action.goto_empty or f"{target.view.title} has no row for this one ({query})", severity="warning", markup=False)
             return
         self.jump = Jump(action.key, origin.view.key, target.view.key, query, target.query_text)
         target.filter_by(query)
@@ -1030,12 +1089,18 @@ class YardTuiApp(App):
 
     @work(group="show")
     async def show_output(self, action: Action, argv: list[str]) -> None:
+        self.push_screen(wait := WaitScreen(action.label))
         code, text = await self.capture(action.label, argv)
         if code is None:
+            if not wait.closed:
+                wait.give_way()
             return
         if code:
             text += f"\n[{argv[0]} exited {code}]"
-        self.push_screen(ShowScreen(action.label, text, markdown=action.show == "markdown"))
+        if not wait.closed:
+            wait.give_way(ShowScreen(action.label, text, markdown=action.show == "markdown"))
+        elif code:
+            self.notify(f"{action.label}: {argv[0]} exited {code}", severity="error", markup=False)
         pane = self.active_view()
         if pane is not None:
             pane.reload()  # a show action may change what the view lists (a stopped process)
@@ -1043,15 +1108,25 @@ class YardTuiApp(App):
     @work(group="show")
     async def show_outline(self, action: Action, argv: list[str], row: dict) -> None:
         """Opens the ordered output; a live one is read again every `follow` seconds while it stays open."""
+        self.push_screen(wait := WaitScreen(action.label))
+        outline: OutlineScreen | None = None
+        try:
+            outline = await self.outline_of(action, argv, row)
+        finally:
+            if not wait.closed:
+                wait.give_way(outline)
+
+    async def outline_of(self, action: Action, argv: list[str], row: dict) -> OutlineScreen | None:
+        """The window of the ordered output; None after a notice of what went wrong."""
         try:
             raw = fill_argv(action.raw, row)
             document = await run_json(argv, self.manifest.cwd)
         except (SourceError, TemplateError) as error:
             self.notify(f"{action.label}: {error}", severity="error", markup=False)
-            return
+            return None
         if not isinstance(document, dict):
             self.notify(f"{action.label}: an outline is one JSON object", severity="error", markup=False)
-            return
+            return None
 
         async def again() -> dict | None:
             try:
@@ -1063,7 +1138,7 @@ class YardTuiApp(App):
         async def as_it_is() -> str:
             return (await self.capture(action.label, raw))[1]
 
-        self.push_screen(OutlineScreen(document, again, as_it_is if raw else None, action.follow))
+        return OutlineScreen(document, again, as_it_is if raw else None, action.follow)
 
     def open_editor(self, file: str, line: int) -> None:
         argv = agent.editor_argv(self.manifest.editor, file, line)

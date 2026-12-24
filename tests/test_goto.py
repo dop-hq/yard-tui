@@ -6,8 +6,9 @@ import sys
 import pytest
 from textual.widgets import DataTable
 
-from yard_tui.app import KeysScreen, ShowScreen, YardTuiApp
+from yard_tui.app import KeysScreen, ShowScreen, WaitScreen, YardTuiApp
 from yard_tui.manifest import ManifestError, parse_manifest
+from yard_tui.outline import OutlineScreen
 
 UNITS = [{"id": "u1", "folder": "lane-1", "tests": 2}, {"id": "u2", "folder": "lane 2"}, {"id": "u3", "folder": "none"}, {"id": "u4"}]
 RUNS = [
@@ -175,3 +176,64 @@ def test_the_manifest_refuses_a_jump_or_enter_that_leads_nowhere(tmp_path):
     assert "enter: no action of the view has the key 'z'" in broken(tmp_path, lambda d: d["views"][0].update(enter="z"))
     glob = {"key": "G", "label": "Go", "goto": {"view": "2", "filter": "x"}}
     assert "global action 'G': a jump starts from a row" in broken(tmp_path, lambda d: d.update(actions=[glob]))
+
+
+async def test_a_jump_to_nothing_says_so_in_the_manifests_words_and_esc_takes_the_notice_away(tmp_path):
+    raw = data(tmp_path)
+    raw["views"][0]["actions"][0]["goto"]["empty"] = "Not run yet."
+    app = YardTuiApp(parse_manifest(raw, tmp_path))
+    async with app.run_test(size=(100, 30), notifications=True) as pilot:
+        await loaded(app, pilot)
+        for steps in (["down", "down"], ["down"]):  # u3: no run in its folder; u4: no folder
+            await pilot.press(*steps, "g")
+            await settle(pilot, lambda: [n.message for n in app._notifications] == ["Not run yet."])
+            await pilot.press("escape")
+            await settle(pilot, lambda: not app._notifications and not app.query("Toast"))
+        assert at(app)[0] == "1"
+
+
+def slow_show(tmp_path, code: str = "print('all of it')", **more) -> YardTuiApp:
+    """Enter runs a command that ends once the file `go` is there."""
+    raw = data(tmp_path)
+    wait = "import os, time\nwhile not os.path.exists('go'): time.sleep(.02)\n"
+    raw["views"][0]["actions"][1] |= {"run": [sys.executable, "-c", wait + code], **more}
+    return YardTuiApp(parse_manifest(raw, tmp_path))
+
+
+@pytest.mark.parametrize(("more", "code", "screen"), [({}, "print('all of it')", ShowScreen), ({"show": "outline"}, "print('{\"sections\": []}')", OutlineScreen)])
+async def test_a_window_opens_before_its_command_ends_and_only_once(tmp_path, more, code, screen):
+    app = slow_show(tmp_path, code, **more)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await loaded(app, pilot)
+        await pilot.press("enter", "enter", "enter")
+        await settle(pilot, lambda: isinstance(app.screen, WaitScreen))
+        assert len(app.screen_stack) == 2
+        (tmp_path / "go").touch()
+        await settle(pilot, lambda: isinstance(app.screen, screen))
+        assert len(app.screen_stack) == 2
+        await pilot.press("escape")
+        await settle(pilot, lambda: len(app.screen_stack) == 1)
+
+
+async def test_esc_closes_a_window_that_still_loads_and_its_output_does_not_come_later(tmp_path):
+    app = slow_show(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await loaded(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot, lambda: isinstance(app.screen, WaitScreen))
+        await pilot.press("escape")
+        await settle(pilot, lambda: len(app.screen_stack) == 1)
+        (tmp_path / "go").touch()
+        await settle(pilot, lambda: not [w for w in app.workers if w.group == "show"])
+        assert len(app.screen_stack) == 1
+
+
+async def test_a_command_that_cannot_start_leaves_no_window(tmp_path):
+    raw = data(tmp_path)
+    raw["views"][0]["actions"][1]["run"] = ["no-such-command-here"]
+    app = YardTuiApp(parse_manifest(raw, tmp_path))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await loaded(app, pilot)
+        await pilot.press("enter")
+        await settle(pilot, lambda: any("could not start" in n.message for n in app._notifications))
+        await settle(pilot, lambda: len(app.screen_stack) == 1)

@@ -210,7 +210,8 @@ goto = { view = "2", filter = "task:={id}" }
 
 `view` is the other view's key, and `filter` is what you would type after `/`, filled from the row.
 It stands in the filter box there: `Esc` clears it, and until then the same key leads back to where you
-came from. Without a row to show, yard-tui stays and says so.
+came from. Without a row to show, yard-tui stays and says so, in your words with
+`empty = "This task has not run yet."` beside `filter`.
 
 **Enter.** `enter = "s"` on a view names the action key that `Enter` starts too, for the one look you
 take most. An action that opens a window makes a pair of it: `Enter` goes in, `Esc` comes out. A click
@@ -218,6 +219,9 @@ only selects the row.
 
 **Markdown.** In a `markdown` detail or window, long lines in code blocks wrap, and a block marked
 `diff` shows added and removed lines in colour.
+
+**A window opens at once** and says that it loads until the command has printed. `Esc` closes it at any time; the
+command then ends by itself. In the table, `Esc` also takes away the notices.
 
 **The agent.** A `chat` action builds a prompt from the row. Inside tmux yard-tui opens
 `agent + [prompt]` in a pane beside itself; outside tmux it hands the agent the terminal and

@@ -26,7 +26,7 @@ KNOWN = {
     "detail": ("command", "format", "field", "also", "side"),
     "panel": ("key", "label", "command", "format", "field"),
     "action": ("key", "label", "run", "chat", "confirm", "confirm_field", "show", "raw", "follow", "preview", "choose", "goto"),
-    "goto": ("view", "filter"),
+    "goto": ("view", "filter", "empty"),
     "column": ("field", "label", "since", "until"),
 }
 
@@ -95,6 +95,7 @@ class Action:
     choose: tuple[str, ...] = ()  # a command that prints the options; the picked one fills {choice} and {with}
     goto: str = ""  # the key of the view it opens on the rows `goto_filter` keeps
     goto_filter: str = ""
+    goto_empty: str = ""  # what to say when nothing there belongs to the row
 
     @property
     def needs_row(self) -> bool:
@@ -360,6 +361,7 @@ def _action(raw: object, where: str) -> Action:
         choose=_argv(a["choose"], f"{where}.choose") if "choose" in a else (),
         goto=_str(goto.get("view"), f"{where}.goto.view") if "goto" in a else "",
         goto_filter=_goto_filter(goto.get("filter"), f"{where}.goto.filter") if "goto" in a else "",
+        goto_empty=_str(goto["empty"], f"{where}.goto.empty") if "empty" in goto else "",
     )
 
 

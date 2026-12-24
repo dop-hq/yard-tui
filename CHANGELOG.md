@@ -10,5 +10,5 @@ Initial public release of `yard-tui` under `dop-hq`.
 - Terminal UI (Textual) for CLI script pipelines described by a TOML manifest.
 - Views backed by JSON `command`, live `stream`, or `glob` sources.
 - Row actions with `none`, `yes`, or `typed` confirmation, `preview`, `choose`, `show`, `outline`, and coding-agent `chat` handoff.
-- `goto` actions that open another view filtered to the rows of the selected one, with the same key leading back; `enter` names the action that Enter starts too; the filter word `field:=text` matches a whole value, also of a field no column shows.
+- `goto` actions that open another view filtered to the rows of the selected one, with the same key leading back; `enter` names the action that Enter starts too; `empty` says in your words that nothing belongs to the row; the filter word `field:=text` matches a whole value, also of a field no column shows.
 - Persistent side-panel preferences under `$XDG_STATE_HOME/yard-tui/prefs.json`.

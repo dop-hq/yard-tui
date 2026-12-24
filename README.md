@@ -51,6 +51,7 @@ uv run yard-tui --manifest examples/demo/yard-tui.toml
 | --- | --- |
 | `1`–`9` | switch view |
 | `↑` `↓` | move through rows; the detail pane under the table follows |
+| `Shift+↑` `Shift+↓` | scroll the detail |
 | click a column head | sort by it (▲), again turns it round (▼), a third time gives the source's order back; numbers with a unit (`100 MB`, `#401`) sort by the number, empty cells stay below |
 | `Space` | fold the detail pane (and the jobs output) away, or back; full width, so a terminal selection copies its lines whole |
 | `/` | filter the rows: `text` anywhere, `column:text` in one column (a column's field or label, or their start), `field:=text` for the whole value of a field, shown or not, `!` turns a word round, quotes keep spaces; all words must match. Enter keeps the filter, `Esc` clears it |

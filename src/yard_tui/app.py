@@ -441,6 +441,7 @@ class ViewPane(TabPane):
         self.source_rows: list[dict] = []
         self.shown_rows: list[dict] = []  # the filter's pick of source_rows, in the table's order
         self.on_also = False  # whether the detail shows its other view
+        self.detail_of: object = None  # id of the row the detail was last opened on
         self.query_text = ""
         self.sort_by: tuple[str, bool] | None = None  # (column key, descending) from a click on a column head
 
@@ -720,6 +721,11 @@ class ViewPane(TabPane):
 
     @on(DataTable.RowHighlighted)
     def highlighted(self) -> None:
+        at = lookup(self.selected, self.view.id_field) if self.selected else None
+        if at != self.detail_of:
+            self.detail_of = at
+            for panel in self.panels():
+                panel.scroll_home(animate=False)  # another row reads from its top
         self.load_details()
 
     @on(RowTable.Entered)
@@ -770,6 +776,8 @@ class YardTuiApp(App):
         Binding("colon,ctrl+p", "command_palette", "Commands"),
         Binding("question_mark", "keys", "Keys"),
         Binding("space", "toggle_detail", "Detail"),
+        Binding("shift+up", "scroll_detail(-1)", "Detail up", show=False),
+        Binding("shift+down", "scroll_detail(1)", "Detail down", show=False),
     ]
 
     def __init__(self, manifest: Manifest) -> None:
@@ -900,6 +908,14 @@ class YardTuiApp(App):
         """Folds the detail panel away in every view and the jobs screen, or brings it back."""
         self.toggle_class("detail-folded")
 
+    def action_scroll_detail(self, way: int) -> None:
+        """Half a panel up or down in the detail, while the cursor stays on its row."""
+        pane = self.active_view()
+        if pane is None or len(self.screen_stack) > 1:
+            return
+        for panel in pane.query(".detail").results(DetailPanel):
+            panel.scroll_relative(y=way * max(panel.size.height // 2, 1), animate=False)
+
     def action_jobs(self) -> None:
         self.push_screen(JobsScreen())
 
@@ -912,7 +928,7 @@ class YardTuiApp(App):
             ("Anywhere", [(a.key, a.label) for a in self.manifest.actions]),
             (
                 "yard-tui",
-                [("↑ ↓", "move; the detail follows"), ("space", "fold the detail away or back"), ("/", "filter the rows; Esc clears it"), (": ^p", "command palette"), ("j", "jobs (x stops one)"), ("r", "reload"), ("?", "these keys"), ("q", "quit")],
+                [("↑ ↓", "move; the detail follows"), ("shift+↑ ↓", "scroll the detail"), ("space", "fold the detail away or back"), ("/", "filter the rows; Esc clears it"), (": ^p", "command palette"), ("j", "jobs (x stops one)"), ("r", "reload"), ("?", "these keys"), ("q", "quit")],
             ),
         ]
         self.push_screen(KeysScreen(sections))

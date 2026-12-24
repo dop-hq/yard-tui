@@ -107,6 +107,24 @@ async def test_the_detail_shows_the_rows_field_and_asks_the_command_for_a_row_wi
         await settle(pilot, lambda: "detail of done" in text_in(app, ".detail"))
 
 
+async def test_shift_and_an_arrow_scroll_the_detail_and_another_row_starts_at_the_top(provider):
+    long = [{**ROWS[0], "detail": [f"line {i}" for i in range(80)]}, {"id": "done", "detail": [f"other {i}" for i in range(80)]}]
+    (provider.parent / "rows.json").write_text(json.dumps(long))
+    app = YardTuiApp(load_manifest(provider))
+    async with app.run_test(size=(140, 40)) as pilot:
+        pane = await filled(pilot, app)
+        await settle(pilot, lambda: "line 79" in text_in(app, ".detail"))
+        panel, table = app.query_one(".detail"), pane.query_one(DataTable)
+        await pilot.press("shift+down", "shift+down")
+        await settle(pilot, lambda: panel.scroll_y > 0)
+        low = panel.scroll_y
+        await pilot.press("shift+up")
+        await settle(pilot, lambda: 0 < panel.scroll_y < low)
+        assert table.cursor_row == 0
+        await pilot.press("down")
+        await settle(pilot, lambda: "other 79" in text_in(app, ".detail") and panel.scroll_y == 0)
+
+
 async def test_a_key_turns_the_detail_to_its_other_view_and_back(provider):
     app = YardTuiApp(load_manifest(provider))
     async with app.run_test(size=(140, 40)) as pilot:

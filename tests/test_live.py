@@ -150,7 +150,7 @@ async def test_the_picker_marks_the_current_option_and_runs_the_pick_without_a_r
         await pilot.press("p")
         await settle(pilot, lambda: isinstance(app.screen, ChooseScreen))
         options = app.screen.query_one("#choose-options")
-        assert options.highlighted == 1
+        await settle(pilot, lambda: options.highlighted == 1)
         assert "● Calm" in str(options.get_option_at_index(1).prompt)
         await pilot.press("escape")
         await settle(pilot, lambda: not isinstance(app.screen, ChooseScreen))
